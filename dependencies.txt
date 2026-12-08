@@ -1,0 +1,11 @@
+libDaisy:
+03fa8c517bb8e81d2f4a26245b28b822d0197afd
+
+DaisySP:
+599511b740f8f3a9b8db72a0642aa45b8a23c3a3
+
+arm-none-eabi-gcc (Arm GNU Toolchain 15.3.Rel2 (Build arm-15.181)) 15.3.1 20260627
+Copyright (C) 2025 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+

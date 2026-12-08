@@ -1,0 +1,14 @@
+
+# Build files
+/build/
+
+# macOS
+.DS_Store
+.AppleDouble
+
+# Temporary files
+*.swp
+*.tmp
+
+# VS Code local history
+.history/
