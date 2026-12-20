@@ -34,9 +34,17 @@ float lm386_gain = 20.0f;
 float smoothing = 0.002f;
 
 // Virtual voltage calibration
-constexpr float INPUT_SCALE = 1.0f;
+constexpr float INPUT_SCALE = 5.0f;
 constexpr float LM386_BIAS = 4.5f;
 constexpr float OUTPUT_SCALE = 0.35f / 3.7f;
+
+// LM386 clipping indicator
+constexpr float LM386_CLIP_LOW  = 0.8f;
+constexpr float LM386_CLIP_HIGH = 8.2f;
+constexpr float CLIP_HOLD_TIME  = 0.15f;
+
+size_t clip_hold_samples = 0;
+size_t clip_hold_duration = 0;
 
 // Potentiometer assignments
 constexpr size_t POT_WIDTH     = 0;
@@ -67,6 +75,9 @@ void AudioCallback(AudioHandle::InputBuffer in,
         20.0f + hw.pot[POT_LM386].Value() * 180.0f;
 
     float target_mix = bypass ? 0.0f : 1.0f;
+    
+    // Track clipping within this audio block
+bool clipped = false;
 
     for(size_t i = 0; i < size; i++)
     {
@@ -90,12 +101,21 @@ void AudioCallback(AudioHandle::InputBuffer in,
         float dryLeft  = in[0][i];
         float dryRight = in[1][i];
 
-        // Process the virtual LM386
+               // Process the virtual LM386
         float wetLeft =
             lm386Left.Process(dryLeft * INPUT_SCALE);
 
         float wetRight =
             lm386Right.Process(dryRight * INPUT_SCALE);
+
+        // Detect virtual LM386 clipping
+        if(wetLeft  <= LM386_CLIP_LOW  ||
+           wetLeft  >= LM386_CLIP_HIGH ||
+           wetRight <= LM386_CLIP_LOW  ||
+           wetRight >= LM386_CLIP_HIGH)
+        {
+            clipped = true;
+        }
 
         // Remove DC bias and normalize
         wetLeft =
@@ -119,6 +139,32 @@ void AudioCallback(AudioHandle::InputBuffer in,
     // Effect status LED
     hw.led1.Set(bypass ? 0.0f : 1.0f);
     hw.led1.Update();
+
+    // Clipping indicator with peak hold
+if(bypass)
+{
+    clip_hold_samples = 0;
+}
+else if(clipped)
+{
+    clip_hold_samples = clip_hold_duration;
+}
+else
+{
+    clip_hold_samples =
+        (clip_hold_samples > size)
+        ? clip_hold_samples - size
+        : 0;
+}
+
+// RGB LED: red when clipping
+hw.led2.Set(
+    clip_hold_samples > 0 ? 1.0f : 0.0f,
+    0.0f,
+    0.0f
+);
+
+hw.led2.Update();
 }
 
 
@@ -138,6 +184,11 @@ int main(void)
     // Approximately 10ms smoothing
     smoothing = 1.0f /
                 (hw.seed.AudioSampleRate() * 0.01f);
+
+                // Calculate clipping indicator hold duration
+clip_hold_duration = static_cast<size_t>(
+    hw.seed.AudioSampleRate() * CLIP_HOLD_TIME
+);
 
     // Start audio processing
     hw.seed.StartAudio(AudioCallback);
