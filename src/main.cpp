@@ -1,23 +1,26 @@
 
 /*
- * PWM Fuzz V0.3
+ * PWM Fuzz V0.4
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
  * - Virtual LM386 amplifier
- * - First CD40106 Schmitt trigger inverter
+ * - Two CD40106 Schmitt trigger inverters
+ * - Virtual 4.7nF / 500k RC network
+ * - Adjustable pulse width using VR1
+ * - Adjustable LM386 gain using VR4
  * - LM386 clipping indicator
- * - Adjustable gain using VR4
  * - Master volume using VR6
  * - DC blocking filter
  * - Digital bypass using FSW1
- * - Smoothed controls and bypass
+ * - Smoothed gain and bypass
  * - Stereo audio processing
  */
 
 #include "pedal_devkit.h"
 #include "lm386.h"
 #include "cd40106.h"
+#include "rc_network.h"
 #include <cmath>
 
 using namespace daisy;
@@ -33,6 +36,14 @@ LM386 lm386Right;
 CD40106 inverterLeft;
 CD40106 inverterRight;
 
+// Virtual RC pulse-width networks
+RCNetwork rcLeft;
+RCNetwork rcRight;
+
+// Second CD40106 inverter stage
+CD40106 inverter2Left;
+CD40106 inverter2Right;
+
 // Pedal state
 bool bypass = true;
 
@@ -46,6 +57,10 @@ float smoothing = 0.002f;
 constexpr float INPUT_SCALE = 5.0f;
 constexpr float PWM_BIAS = 4.5f;
 constexpr float OUTPUT_SCALE = 0.35f / 4.5f;
+
+// RC network resistance range
+constexpr float RC_MIN = 1000.0f;
+constexpr float RC_MAX = 500000.0f;
 
 // LM386 clipping indicator
 constexpr float LM386_CLIP_LOW  = 0.8f;
@@ -103,12 +118,25 @@ void AudioCallback(AudioHandle::InputBuffer in,
         bypass = !bypass;
     }
 
-    // Read controls
+    // Read master volume
     float master = hw.pot[POT_MASTER].Value();
 
+    // Read LM386 gain
     float target_lm386_gain =
         20.0f + hw.pot[POT_LM386].Value() * 180.0f;
 
+    // Read PWM width control
+    float width = hw.pot[POT_WIDTH].Value();
+
+    // Convert VR1 position to virtual resistance
+    float resistance =
+        RC_MIN + width * (RC_MAX - RC_MIN);
+
+    // Update virtual RC networks
+    rcLeft.SetResistance(resistance);
+    rcRight.SetResistance(resistance);
+
+    // Bypass crossfade target
     float target_mix = bypass ? 0.0f : 1.0f;
 
     // Track clipping within this audio block
@@ -155,6 +183,14 @@ void AudioCallback(AudioHandle::InputBuffer in,
         // First CD40106 inverter stage
         wetLeft = inverterLeft.Process(wetLeft);
         wetRight = inverterRight.Process(wetRight);
+
+        // RC pulse-width network
+        wetLeft = rcLeft.Process(wetLeft);
+        wetRight = rcRight.Process(wetRight);
+
+        // Second CD40106 inverter stage
+        wetLeft = inverter2Left.Process(wetLeft);
+        wetRight = inverter2Right.Process(wetRight);
 
         // Center and normalize inverter output
         wetLeft =
@@ -233,19 +269,25 @@ int main(void)
     hw.led2.Set(0.0f, 0.0f, 0.0f);
     hw.led2.Update();
 
+    // Get audio sample rate
+    float sampleRate = hw.seed.AudioSampleRate();
+
+    // Initialize virtual RC networks
+    rcLeft.Init(sampleRate);
+    rcRight.Init(sampleRate);
+
     // Approximately 10ms smoothing
-    smoothing = 1.0f /
-                (hw.seed.AudioSampleRate() * 0.01f);
+    smoothing = 1.0f / (sampleRate * 0.01f);
 
     // Calculate clipping indicator hold duration
     clip_hold_duration = static_cast<size_t>(
-        hw.seed.AudioSampleRate() * CLIP_HOLD_TIME
+        sampleRate * CLIP_HOLD_TIME
     );
 
     // Calculate DC blocking filter coefficient
     dc_coefficient = std::exp(
         -2.0f * 3.14159265f * DC_CUTOFF
-        / hw.seed.AudioSampleRate()
+        / sampleRate
     );
 
     // Start audio processing
