@@ -1,6 +1,6 @@
 
 /*
-* PWM Fuzz V0.6
+* PWM Fuzz V0.7
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
@@ -20,6 +20,7 @@
  * - Virtual TL072 wet/dry mixer
  * - Adjustable wet/dry blend using VR3
  * - Smoothed blend control
+ * - Adjustable CD40106 hysteresis using VR5
  */
 
 #include "pedal_devkit.h"
@@ -58,6 +59,7 @@ float effect_mix = 0.0f;
 float lm386_gain = 20.0f;
 float pwm_level = 1.0f;
 float wet_dry_blend = 1.0f;
+float hysteresis = 2.0f;
 float smoothing = 0.002f;
 
 // Virtual voltage calibration
@@ -68,6 +70,10 @@ constexpr float OUTPUT_SCALE = 0.02f / 4.5f;
 // RC network resistance range
 constexpr float RC_MIN = 1000.0f;
 constexpr float RC_MAX = 500000.0f;
+
+// CD40106 hysteresis range
+constexpr float HYSTERESIS_MIN = 0.5f;
+constexpr float HYSTERESIS_MAX = 3.5f;
 
 // LM386 clipping indicator
 constexpr float LM386_CLIP_LOW  = 0.8f;
@@ -133,6 +139,11 @@ void AudioCallback(AudioHandle::InputBuffer in,
     // Read wet/dry blend
     float target_blend =
     hw.pot[POT_BLEND].Value();
+    // Read CD40106 hysteresis control (VR5)
+    float target_hysteresis =
+    HYSTERESIS_MIN
+    + hw.pot[POT_THRESHOLD].Value()
+    * (HYSTERESIS_MAX - HYSTERESIS_MIN);
 
     // Read LM386 gain
     float target_lm386_gain =
@@ -166,6 +177,9 @@ void AudioCallback(AudioHandle::InputBuffer in,
          // Smooth wet/dry blend
         wet_dry_blend += smoothing *
                  (target_blend - wet_dry_blend);
+        // Smooth CD40106 hysteresis
+        hysteresis += smoothing *
+              (target_hysteresis - hysteresis);
 
         // Smooth amplifier gain
         lm386_gain += smoothing *
@@ -198,6 +212,10 @@ void AudioCallback(AudioHandle::InputBuffer in,
         {
             clipped = true;
         }
+
+        // Set first inverter hysteresis (VR5)
+        inverterLeft.SetHysteresis(hysteresis);
+        inverterRight.SetHysteresis(hysteresis);
 
         // First CD40106 inverter stage
         wetLeft = inverterLeft.Process(wetLeft);
