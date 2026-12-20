@@ -1,12 +1,15 @@
 
 /*
- * PWM Fuzz V0.2
+ * PWM Fuzz V0.3
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
  * - Virtual LM386 amplifier
+ * - First CD40106 Schmitt trigger inverter
+ * - LM386 clipping indicator
  * - Adjustable gain using VR4
  * - Master volume using VR6
+ * - DC blocking filter
  * - Digital bypass using FSW1
  * - Smoothed controls and bypass
  * - Stereo audio processing
@@ -14,6 +17,8 @@
 
 #include "pedal_devkit.h"
 #include "lm386.h"
+#include "cd40106.h"
+#include <cmath>
 
 using namespace daisy;
 using namespace daisy::pedal_devkit;
@@ -23,6 +28,10 @@ Hardware hw;
 // Virtual LM386 amplifiers
 LM386 lm386Left;
 LM386 lm386Right;
+
+// First CD40106 inverter stage
+CD40106 inverterLeft;
+CD40106 inverterRight;
 
 // Pedal state
 bool bypass = true;
@@ -35,8 +44,8 @@ float smoothing = 0.002f;
 
 // Virtual voltage calibration
 constexpr float INPUT_SCALE = 5.0f;
-constexpr float LM386_BIAS = 4.5f;
-constexpr float OUTPUT_SCALE = 0.35f / 3.7f;
+constexpr float PWM_BIAS = 4.5f;
+constexpr float OUTPUT_SCALE = 0.35f / 4.5f;
 
 // LM386 clipping indicator
 constexpr float LM386_CLIP_LOW  = 0.8f;
@@ -46,6 +55,17 @@ constexpr float CLIP_HOLD_TIME  = 0.15f;
 size_t clip_hold_samples = 0;
 size_t clip_hold_duration = 0;
 
+// DC blocking filter
+constexpr float DC_CUTOFF = 10.0f;
+
+float dc_coefficient = 0.0f;
+
+float dc_previous_input_left  = 0.35f;
+float dc_previous_input_right = 0.35f;
+
+float dc_previous_output_left  = 0.0f;
+float dc_previous_output_right = 0.0f;
+
 // Potentiometer assignments
 constexpr size_t POT_WIDTH     = 0;
 constexpr size_t POT_PWM_LEVEL = 1;
@@ -53,6 +73,21 @@ constexpr size_t POT_BLEND     = 2;
 constexpr size_t POT_LM386     = 3;
 constexpr size_t POT_THRESHOLD = 4;
 constexpr size_t POT_MASTER    = 5;
+
+
+// DC blocking filter
+float DCBlock(float input,
+              float& previousInput,
+              float& previousOutput)
+{
+    float output = input - previousInput
+                   + dc_coefficient * previousOutput;
+
+    previousInput = input;
+    previousOutput = output;
+
+    return output;
+}
 
 
 // Audio processing
@@ -75,9 +110,9 @@ void AudioCallback(AudioHandle::InputBuffer in,
         20.0f + hw.pot[POT_LM386].Value() * 180.0f;
 
     float target_mix = bypass ? 0.0f : 1.0f;
-    
+
     // Track clipping within this audio block
-bool clipped = false;
+    bool clipped = false;
 
     for(size_t i = 0; i < size; i++)
     {
@@ -101,7 +136,7 @@ bool clipped = false;
         float dryLeft  = in[0][i];
         float dryRight = in[1][i];
 
-               // Process the virtual LM386
+        // Process the virtual LM386
         float wetLeft =
             lm386Left.Process(dryLeft * INPUT_SCALE);
 
@@ -117,12 +152,29 @@ bool clipped = false;
             clipped = true;
         }
 
-        // Remove DC bias and normalize
+        // First CD40106 inverter stage
+        wetLeft = inverterLeft.Process(wetLeft);
+        wetRight = inverterRight.Process(wetRight);
+
+        // Center and normalize inverter output
         wetLeft =
-            (wetLeft - LM386_BIAS) * OUTPUT_SCALE;
+            (wetLeft - PWM_BIAS) * OUTPUT_SCALE;
 
         wetRight =
-            (wetRight - LM386_BIAS) * OUTPUT_SCALE;
+            (wetRight - PWM_BIAS) * OUTPUT_SCALE;
+
+        // Remove residual DC
+        wetLeft = DCBlock(
+            wetLeft,
+            dc_previous_input_left,
+            dc_previous_output_left
+        );
+
+        wetRight = DCBlock(
+            wetRight,
+            dc_previous_input_right,
+            dc_previous_output_right
+        );
 
         // Apply master volume to effect only
         wetLeft  *= current_gain;
@@ -141,30 +193,30 @@ bool clipped = false;
     hw.led1.Update();
 
     // Clipping indicator with peak hold
-if(bypass)
-{
-    clip_hold_samples = 0;
-}
-else if(clipped)
-{
-    clip_hold_samples = clip_hold_duration;
-}
-else
-{
-    clip_hold_samples =
-        (clip_hold_samples > size)
-        ? clip_hold_samples - size
-        : 0;
-}
+    if(bypass)
+    {
+        clip_hold_samples = 0;
+    }
+    else if(clipped)
+    {
+        clip_hold_samples = clip_hold_duration;
+    }
+    else
+    {
+        clip_hold_samples =
+            (clip_hold_samples > size)
+            ? clip_hold_samples - size
+            : 0;
+    }
 
-// RGB LED: red when clipping
-hw.led2.Set(
-    clip_hold_samples > 0 ? 1.0f : 0.0f,
-    0.0f,
-    0.0f
-);
+    // RGB LED: red when LM386 clips
+    hw.led2.Set(
+        clip_hold_samples > 0 ? 1.0f : 0.0f,
+        0.0f,
+        0.0f
+    );
 
-hw.led2.Update();
+    hw.led2.Update();
 }
 
 
@@ -185,10 +237,16 @@ int main(void)
     smoothing = 1.0f /
                 (hw.seed.AudioSampleRate() * 0.01f);
 
-                // Calculate clipping indicator hold duration
-clip_hold_duration = static_cast<size_t>(
-    hw.seed.AudioSampleRate() * CLIP_HOLD_TIME
-);
+    // Calculate clipping indicator hold duration
+    clip_hold_duration = static_cast<size_t>(
+        hw.seed.AudioSampleRate() * CLIP_HOLD_TIME
+    );
+
+    // Calculate DC blocking filter coefficient
+    dc_coefficient = std::exp(
+        -2.0f * 3.14159265f * DC_CUTOFF
+        / hw.seed.AudioSampleRate()
+    );
 
     // Start audio processing
     hw.seed.StartAudio(AudioCallback);
