@@ -1,29 +1,42 @@
 
 /*
- * PWM Fuzz V0.1
+ * PWM Fuzz V0.2
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
- * - Stereo clean audio passthrough
- * - Digital bypass using FSW1
+ * - Virtual LM386 amplifier
+ * - Adjustable gain using VR4
  * - Master volume using VR6
- * - Red LED effect status
- * - Smoothed volume and bypass transitions
+ * - Digital bypass using FSW1
+ * - Smoothed controls and bypass
+ * - Stereo audio processing
  */
 
 #include "pedal_devkit.h"
+#include "lm386.h"
 
 using namespace daisy;
 using namespace daisy::pedal_devkit;
 
 Hardware hw;
 
+// Virtual LM386 amplifiers
+LM386 lm386Left;
+LM386 lm386Right;
+
 // Pedal state
 bool bypass = true;
 
-// Smoothed output gain
+// Smoothed control values
 float current_gain = 1.0f;
+float effect_mix = 0.0f;
+float lm386_gain = 20.0f;
 float smoothing = 0.002f;
+
+// Virtual voltage calibration
+constexpr float INPUT_SCALE = 1.0f;
+constexpr float LM386_BIAS = 4.5f;
+constexpr float OUTPUT_SCALE = 0.35f / 3.7f;
 
 // Potentiometer assignments
 constexpr size_t POT_WIDTH     = 0;
@@ -39,36 +52,71 @@ void AudioCallback(AudioHandle::InputBuffer in,
                    AudioHandle::OutputBuffer out,
                    size_t size)
 {
-    // Read knobs and switches
     hw.UpdateAllControls();
 
-    // Toggle bypass when FSW1 is pressed
+    // Toggle bypass
     if(hw.fsw_1.RisingEdge())
     {
         bypass = !bypass;
     }
 
-    // Read master volume (0.0 to 1.0)
+    // Read controls
     float master = hw.pot[POT_MASTER].Value();
 
-    // Unity gain when bypassed
-    float target_gain = bypass ? 1.0f : master;
+    float target_lm386_gain =
+        20.0f + hw.pot[POT_LM386].Value() * 180.0f;
 
-    // Process each audio sample
+    float target_mix = bypass ? 0.0f : 1.0f;
+
     for(size_t i = 0; i < size; i++)
     {
-        // Smooth gain changes to reduce clicks
-        current_gain += smoothing
-                        * (target_gain - current_gain);
+        // Smooth master volume
+        current_gain += smoothing *
+                        (master - current_gain);
 
-        // Left audio channel
-        out[0][i] = in[0][i] * current_gain;
+        // Smooth amplifier gain
+        lm386_gain += smoothing *
+                      (target_lm386_gain - lm386_gain);
 
-        // Right audio channel
-        out[1][i] = in[1][i] * current_gain;
+        // Smooth bypass transition
+        effect_mix += smoothing *
+                      (target_mix - effect_mix);
+
+        // Set virtual amplifier gain
+        lm386Left.SetGain(lm386_gain);
+        lm386Right.SetGain(lm386_gain);
+
+        // Original clean signal
+        float dryLeft  = in[0][i];
+        float dryRight = in[1][i];
+
+        // Process the virtual LM386
+        float wetLeft =
+            lm386Left.Process(dryLeft * INPUT_SCALE);
+
+        float wetRight =
+            lm386Right.Process(dryRight * INPUT_SCALE);
+
+        // Remove DC bias and normalize
+        wetLeft =
+            (wetLeft - LM386_BIAS) * OUTPUT_SCALE;
+
+        wetRight =
+            (wetRight - LM386_BIAS) * OUTPUT_SCALE;
+
+        // Apply master volume to effect only
+        wetLeft  *= current_gain;
+        wetRight *= current_gain;
+
+        // Crossfade between bypass and effect
+        out[0][i] = dryLeft * (1.0f - effect_mix)
+                    + wetLeft * effect_mix;
+
+        out[1][i] = dryRight * (1.0f - effect_mix)
+                    + wetRight * effect_mix;
     }
 
-    // Red LED indicates effect enabled
+    // Effect status LED
     hw.led1.Set(bypass ? 0.0f : 1.0f);
     hw.led1.Update();
 }
@@ -76,31 +124,29 @@ void AudioCallback(AudioHandle::InputBuffer in,
 
 int main(void)
 {
-    // Initialize Pedal Dev Kit hardware
     hw.Init();
 
     System::Delay(50);
 
-    // Initialize LED states
+    // Initialize LEDs
     hw.led1.Set(0.0f);
     hw.led1.Update();
 
     hw.led2.Set(0.0f, 0.0f, 0.0f);
     hw.led2.Update();
 
-    // Set smoothing time to approximately 10 ms
+    // Approximately 10ms smoothing
     smoothing = 1.0f /
                 (hw.seed.AudioSampleRate() * 0.01f);
 
     // Start audio processing
     hw.seed.StartAudio(AudioCallback);
 
-    // Main loop
     while(true)
     {
-        // Blink onboard Seed LED as heartbeat
         auto now = System::GetNow();
 
+        // Heartbeat LED
         hw.seed.SetLed((now & 1023) < 511);
 
         System::Delay(1);

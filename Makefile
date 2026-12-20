@@ -12,7 +12,7 @@ OPT = -Og
 # APP_TYPE=BOOT_SRAM
 
 # Sources
-CPP_SOURCES = src/main.cpp
+CPP_SOURCES = src/main.cpp src/lm386.cpp
 
 LIBDAISY_DIR = ../libDaisy
 
