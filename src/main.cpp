@@ -1,6 +1,6 @@
 
 /*
-* PWM Fuzz V0.5
+* PWM Fuzz V0.6
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
@@ -17,6 +17,9 @@
  * - Stereo audio processing
  * - Adjustable PWM output level using VR2
  * - Smoothed PWM level control
+ * - Virtual TL072 wet/dry mixer
+ * - Adjustable wet/dry blend using VR3
+ * - Smoothed blend control
  */
 
 #include "pedal_devkit.h"
@@ -54,12 +57,13 @@ float current_gain = 1.0f;
 float effect_mix = 0.0f;
 float lm386_gain = 20.0f;
 float pwm_level = 1.0f;
+float wet_dry_blend = 1.0f;
 float smoothing = 0.002f;
 
 // Virtual voltage calibration
 constexpr float INPUT_SCALE = 5.0f;
 constexpr float PWM_BIAS = 4.5f;
-constexpr float OUTPUT_SCALE = 0.35f / 4.5f;
+constexpr float OUTPUT_SCALE = 0.02f / 4.5f;
 
 // RC network resistance range
 constexpr float RC_MIN = 1000.0f;
@@ -126,6 +130,9 @@ void AudioCallback(AudioHandle::InputBuffer in,
     // Read PWM output level
     float target_pwm_level =
     hw.pot[POT_PWM_LEVEL].Value();
+    // Read wet/dry blend
+    float target_blend =
+    hw.pot[POT_BLEND].Value();
 
     // Read LM386 gain
     float target_lm386_gain =
@@ -156,6 +163,9 @@ void AudioCallback(AudioHandle::InputBuffer in,
         // Smooth PWM output level
         pwm_level += smoothing *
              (target_pwm_level - pwm_level);
+         // Smooth wet/dry blend
+        wet_dry_blend += smoothing *
+                 (target_blend - wet_dry_blend);
 
         // Smooth amplifier gain
         lm386_gain += smoothing *
@@ -221,20 +231,31 @@ void AudioCallback(AudioHandle::InputBuffer in,
             dc_previous_output_right
         );
 
-        // Apply PWM output level
+       
+        // Apply PWM output level (VR2)
         wetLeft  *= pwm_level;
         wetRight *= pwm_level;
 
-        // Apply master volume to effect only
-        wetLeft  *= current_gain;
-        wetRight *= current_gain;
+        // Virtual TL072 wet/dry mixer (VR3)
+        float mixedLeft =
+            dryLeft * (1.0f - wet_dry_blend)
+            + wetLeft * wet_dry_blend;
+
+        float mixedRight =
+            dryRight * (1.0f - wet_dry_blend)
+            + wetRight * wet_dry_blend;
+
+        // Apply master volume (VR6)
+        mixedLeft  *= current_gain;
+        mixedRight *= current_gain;
 
         // Crossfade between bypass and effect
         out[0][i] = dryLeft * (1.0f - effect_mix)
-                    + wetLeft * effect_mix;
+                    + mixedLeft * effect_mix;
 
         out[1][i] = dryRight * (1.0f - effect_mix)
-                    + wetRight * effect_mix;
+                    + mixedRight * effect_mix;
+
     }
 
     // Effect status LED
