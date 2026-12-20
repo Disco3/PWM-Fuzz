@@ -1,6 +1,6 @@
 
 /*
- * PWM Fuzz V0.4
+* PWM Fuzz V0.5
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
@@ -15,6 +15,8 @@
  * - Digital bypass using FSW1
  * - Smoothed gain and bypass
  * - Stereo audio processing
+ * - Adjustable PWM output level using VR2
+ * - Smoothed PWM level control
  */
 
 #include "pedal_devkit.h"
@@ -51,6 +53,7 @@ bool bypass = true;
 float current_gain = 1.0f;
 float effect_mix = 0.0f;
 float lm386_gain = 20.0f;
+float pwm_level = 1.0f;
 float smoothing = 0.002f;
 
 // Virtual voltage calibration
@@ -120,6 +123,9 @@ void AudioCallback(AudioHandle::InputBuffer in,
 
     // Read master volume
     float master = hw.pot[POT_MASTER].Value();
+    // Read PWM output level
+    float target_pwm_level =
+    hw.pot[POT_PWM_LEVEL].Value();
 
     // Read LM386 gain
     float target_lm386_gain =
@@ -147,6 +153,9 @@ void AudioCallback(AudioHandle::InputBuffer in,
         // Smooth master volume
         current_gain += smoothing *
                         (master - current_gain);
+        // Smooth PWM output level
+        pwm_level += smoothing *
+             (target_pwm_level - pwm_level);
 
         // Smooth amplifier gain
         lm386_gain += smoothing *
@@ -211,6 +220,10 @@ void AudioCallback(AudioHandle::InputBuffer in,
             dc_previous_input_right,
             dc_previous_output_right
         );
+
+        // Apply PWM output level
+        wetLeft  *= pwm_level;
+        wetRight *= pwm_level;
 
         // Apply master volume to effect only
         wetLeft  *= current_gain;
