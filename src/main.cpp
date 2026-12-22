@@ -1,6 +1,6 @@
 
 /*
-* PWM Fuzz V0.8
+* PWM Fuzz V0.9
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
@@ -25,6 +25,7 @@
  * - Audio peak and RMS measurements
  * - PWM pulse width and duty cycle measurements
  * - Audio processing load measurements
+ * - Configurable oversampling, FIR decimation and dry delay
  */
 
 #include "pedal_devkit.h"
@@ -33,6 +34,7 @@
 #include "rc_network.h"
 #include <cmath>
 #include "diagnostics.h"
+#include "oversampling.h"
 #include "util/CpuLoadMeter.h"
 
 using namespace daisy;
@@ -41,7 +43,10 @@ using namespace daisy::pedal_devkit;
 Hardware hw;
 
 // Enable or disable diagnostic mode
-constexpr bool ENABLE_DIAGNOSTICS = false;
+constexpr bool ENABLE_DIAGNOSTICS = true;
+constexpr unsigned OVERSAMPLE_FACTOR = 4;
+Oversampler<OVERSAMPLE_FACTOR> oversampleLeft;
+Oversampler<OVERSAMPLE_FACTOR> oversampleRight;
 
 // Diagnostic components
 Diagnostics diagnostics;
@@ -214,60 +219,43 @@ void AudioCallback(AudioHandle::InputBuffer in,
         float dryLeft  = in[0][i];
         float dryRight = in[1][i];
 
-        // Process the virtual LM386
-        float wetLeft =
-            lm386Left.Process(dryLeft * INPUT_SCALE);
-
-        float wetRight =
-            lm386Right.Process(dryRight * INPUT_SCALE);
-
-        // Diagnostic test point: LM386 output
-        const float lmVoltageLeft = wetLeft;
-        const float lmVoltageRight = wetRight;
-
-        const bool lmClippedLeft =
-        wetLeft <= LM386_CLIP_LOW ||
-        wetLeft >= LM386_CLIP_HIGH;
-
-        const bool lmClippedRight =
-        wetRight <= LM386_CLIP_LOW ||
-        wetRight >= LM386_CLIP_HIGH;
-
-        // Detect virtual LM386 clipping
-        if(wetLeft  <= LM386_CLIP_LOW  ||
-           wetLeft  >= LM386_CLIP_HIGH ||
-           wetRight <= LM386_CLIP_LOW  ||
-           wetRight >= LM386_CLIP_HIGH)
-        {
-            clipped = true;
-        }
-
-        // Set first inverter hysteresis (VR5)
+        // Controls are smoothed at the hardware rate, held for each substep.
         inverterLeft.SetHysteresis(hysteresis);
         inverterRight.SetHysteresis(hysteresis);
 
-        // First CD40106 inverter stage
-        wetLeft = inverterLeft.Process(wetLeft);
-        wetRight = inverterRight.Process(wetRight);
+        // Raw test points at the INTERNAL sample rate.
+        float lmL[OVERSAMPLE_FACTOR], lmR[OVERSAMPLE_FACTOR];
+        float pwmL[OVERSAMPLE_FACTOR], pwmR[OVERSAMPLE_FACTOR];
+        bool clipL[OVERSAMPLE_FACTOR], clipR[OVERSAMPLE_FACTOR];
 
-        // RC pulse-width network
-        wetLeft = rcLeft.Process(wetLeft);
-        wetRight = rcRight.Process(wetRight);
+        for(unsigned k = 0; k < OVERSAMPLE_FACTOR; ++k)
+        {
+            const float xL = oversampleLeft.Interpolate(dryLeft, k);
+            const float xR = oversampleRight.Interpolate(dryRight, k);
 
-        // Second CD40106 inverter stage
-        wetLeft = inverter2Left.Process(wetLeft);
-        wetRight = inverter2Right.Process(wetRight);
+            // LM386, first inverter, RC network, second inverter.
+            lmL[k] = lm386Left.Process(xL * INPUT_SCALE);
+            lmR[k] = lm386Right.Process(xR * INPUT_SCALE);
+            clipL[k] = lmL[k] <= LM386_CLIP_LOW || lmL[k] >= LM386_CLIP_HIGH;
+            clipR[k] = lmR[k] <= LM386_CLIP_LOW || lmR[k] >= LM386_CLIP_HIGH;
+            if(clipL[k] || clipR[k]) clipped = true;
 
-        // Diagnostic test point: raw PWM waveform
-        const float pwmVoltageLeft = wetLeft;
-        const float pwmVoltageRight = wetRight;
+            pwmL[k] = inverter2Left.Process(rcLeft.Process(inverterLeft.Process(lmL[k])));
+            pwmR[k] = inverter2Right.Process(rcRight.Process(inverterRight.Process(lmR[k])));
 
-        // Center and normalize inverter output
-        wetLeft =
-            (wetLeft - PWM_BIAS) * OUTPUT_SCALE;
+            oversampleLeft.Push((pwmL[k] - PWM_BIAS) * OUTPUT_SCALE);
+            oversampleRight.Push((pwmR[k] - PWM_BIAS) * OUTPUT_SCALE);
+        }
+        oversampleLeft.EndInput(dryLeft);
+        oversampleRight.EndInput(dryRight);
 
-        wetRight =
-            (wetRight - PWM_BIAS) * OUTPUT_SCALE;
+        // Anti-aliasing filter before returning to the hardware rate.
+        float wetLeft = oversampleLeft.Downsample();
+        float wetRight = oversampleRight.Downsample();
+
+        // Align dry and bypass with the FIR's group delay.
+        const float alignedDryLeft = oversampleLeft.DelayDry(dryLeft);
+        const float alignedDryRight = oversampleRight.DelayDry(dryRight);
 
         // Remove residual DC
         wetLeft = DCBlock(
@@ -292,11 +280,11 @@ void AudioCallback(AudioHandle::InputBuffer in,
 
         // Virtual TL072 wet/dry mixer (VR3)
         float mixedLeft =
-            dryLeft * (1.0f - wet_dry_blend)
+            alignedDryLeft * (1.0f - wet_dry_blend)
             + wetLeft * wet_dry_blend;
 
         float mixedRight =
-            dryRight * (1.0f - wet_dry_blend)
+            alignedDryRight * (1.0f - wet_dry_blend)
             + wetRight * wet_dry_blend;
 
         // Apply master volume (VR6)
@@ -304,26 +292,25 @@ void AudioCallback(AudioHandle::InputBuffer in,
         mixedRight *= current_gain;
 
         // Crossfade between bypass and effect
-        out[0][i] = dryLeft * (1.0f - effect_mix)
+        out[0][i] = alignedDryLeft * (1.0f - effect_mix)
                     + mixedLeft * effect_mix;
 
-        out[1][i] = dryRight * (1.0f - effect_mix)
+        out[1][i] = alignedDryRight * (1.0f - effect_mix)
                     + mixedRight * effect_mix;
 
-        // Collect diagnostic measurements
+        // Observe every internal PWM sample. Repeating base-rate audio
+        // meter values Factor times preserves their RMS and peak statistics.
         if(ENABLE_DIAGNOSTICS)
         {
-        diagnostics.AddFrame(
-            dryLeft, dryRight,
-            lmVoltageLeft, lmVoltageRight,
-            lmClippedLeft, lmClippedRight,
-            pwmVoltageLeft, pwmVoltageRight,
-            fullWetLeft, fullWetRight,
-            wetLeft, wetRight,
-            out[0][i], out[1][i]
-    );
-}
-
+            for(unsigned k = 0; k < OVERSAMPLE_FACTOR; ++k)
+            {
+                diagnostics.AddFrame(
+                    dryLeft, dryRight,
+                    lmL[k], lmR[k], clipL[k], clipR[k],
+                    pwmL[k], pwmR[k], fullWetLeft, fullWetRight,
+                    wetLeft, wetRight, out[0][i], out[1][i]);
+            }
+        }
     }
 
     // Effect status LED
@@ -456,7 +443,7 @@ void PrintDiagnostics(const DiagnosticFrame& d)
     float sampleRate = hw.seed.AudioSampleRate();
 
     hw.seed.PrintLine("-------------------------");
-    hw.seed.PrintLine("PWM FUZZ V0.8 DIAGNOSTICS");
+    hw.seed.PrintLine("PWM FUZZ V0.9 DIAGNOSTICS");
 
     hw.seed.PrintLine(
         "Mode: %s",
@@ -467,6 +454,10 @@ void PrintDiagnostics(const DiagnosticFrame& d)
         "Sample rate: %ld Hz",
         static_cast<long>(sampleRate)
     );
+
+    hw.seed.PrintLine("Oversampling: %dx, internal rate: %ld Hz",
+        static_cast<int>(OVERSAMPLE_FACTOR),
+        static_cast<long>(sampleRate * OVERSAMPLE_FACTOR));
 
     // Potentiometer positions: 0 to 1000
     hw.seed.PrintLine(
@@ -486,13 +477,13 @@ void PrintDiagnostics(const DiagnosticFrame& d)
     hw.seed.PrintLine("LEFT CHANNEL");
 
     PrintChannel(
-        d.channel[0], d.samples, sampleRate
+        d.channel[0], d.samples, sampleRate * OVERSAMPLE_FACTOR
     );
 
     hw.seed.PrintLine("RIGHT CHANNEL");
 
     PrintChannel(
-        d.channel[1], d.samples, sampleRate
+        d.channel[1], d.samples, sampleRate * OVERSAMPLE_FACTOR
     );
 
     hw.seed.PrintLine(
@@ -525,8 +516,11 @@ int main(void)
     float sampleRate = hw.seed.AudioSampleRate();
 
     // Initialize virtual RC networks
-    rcLeft.Init(sampleRate);
-    rcRight.Init(sampleRate);
+    const float internalSampleRate = sampleRate * OVERSAMPLE_FACTOR;
+    rcLeft.Init(internalSampleRate);
+    rcRight.Init(internalSampleRate);
+    oversampleLeft.Init(sampleRate, PWM_BIAS * OUTPUT_SCALE);
+    oversampleRight.Init(sampleRate, PWM_BIAS * OUTPUT_SCALE);
 
     // Approximately 10ms smoothing
     smoothing = 1.0f / (sampleRate * 0.01f);
@@ -545,7 +539,7 @@ int main(void)
     // Initialize diagnostic mode
     if(ENABLE_DIAGNOSTICS)
     {
-    diagnostics.Init(sampleRate);
+    diagnostics.Init(internalSampleRate);
 
     cpuMeter.Init(
         sampleRate,
