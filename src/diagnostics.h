@@ -1,6 +1,6 @@
 
 /*
- * PWM Fuzz V0.8
+ * PWM Fuzz V0.9.1-dev2
  * Audio Signal Diagnostics
  */
 
@@ -151,6 +151,17 @@ public:
             fullWetR, wetR, outR, lowRun_[1]
         );
 
+        working_.samples++;
+    }
+
+    // Mono mode: measure only the active DSP channel. Both modes advance
+    // the shared diagnostic window once per internal sample.
+    void AddMonoFrame(float dry, float lm, bool clip, float pwm,
+                      float fullWet, float wet, float output)
+    {
+        working_.channel[0].Add(
+            dry, lm, clip, pwm, fullWet, wet, output, lowRun_[0]
+        );
         working_.samples++;
     }
 

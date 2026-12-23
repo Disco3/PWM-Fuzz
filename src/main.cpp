@@ -1,6 +1,6 @@
 
 /*
-* PWM Fuzz V0.9
+* PWM Fuzz V0.9.1-dev2
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
@@ -14,7 +14,7 @@
  * - DC blocking filter
  * - Digital bypass using FSW1
  * - Smoothed gain and bypass
- * - Stereo audio processing
+ * - Configurable mono/stereo audio processing
  * - Adjustable PWM output level using VR2
  * - Smoothed PWM level control
  * - Virtual TL072 wet/dry mixer
@@ -44,6 +44,8 @@ Hardware hw;
 
 // Enable or disable diagnostic mode
 constexpr bool ENABLE_DIAGNOSTICS = true;
+// false: input 1 to both outputs; true: independent stereo channels.
+constexpr bool ENABLE_STEREO = false;
 constexpr unsigned OVERSAMPLE_FACTOR = 4;
 Oversampler<OVERSAMPLE_FACTOR> oversampleLeft;
 Oversampler<OVERSAMPLE_FACTOR> oversampleRight;
@@ -180,7 +182,8 @@ void AudioCallback(AudioHandle::InputBuffer in,
 
     // Update virtual RC networks
     rcLeft.SetResistance(resistance);
-    rcRight.SetResistance(resistance);
+    if(ENABLE_STEREO)
+        rcRight.SetResistance(resistance);
 
     // Bypass crossfade target
     float target_mix = bypass ? 0.0f : 1.0f;
@@ -213,15 +216,17 @@ void AudioCallback(AudioHandle::InputBuffer in,
 
         // Set virtual amplifier gain
         lm386Left.SetGain(lm386_gain);
-        lm386Right.SetGain(lm386_gain);
+        if(ENABLE_STEREO)
+            lm386Right.SetGain(lm386_gain);
 
         // Original clean signal
         float dryLeft  = in[0][i];
-        float dryRight = in[1][i];
+        float dryRight = ENABLE_STEREO ? in[1][i] : 0.0f;
 
         // Controls are smoothed at the hardware rate, held for each substep.
         inverterLeft.SetHysteresis(hysteresis);
-        inverterRight.SetHysteresis(hysteresis);
+        if(ENABLE_STEREO)
+            inverterRight.SetHysteresis(hysteresis);
 
         // Raw test points at the INTERNAL sample rate.
         float lmL[OVERSAMPLE_FACTOR], lmR[OVERSAMPLE_FACTOR];
@@ -231,31 +236,31 @@ void AudioCallback(AudioHandle::InputBuffer in,
         for(unsigned k = 0; k < OVERSAMPLE_FACTOR; ++k)
         {
             const float xL = oversampleLeft.Interpolate(dryLeft, k);
-            const float xR = oversampleRight.Interpolate(dryRight, k);
 
             // LM386, first inverter, RC network, second inverter.
             lmL[k] = lm386Left.Process(xL * INPUT_SCALE);
-            lmR[k] = lm386Right.Process(xR * INPUT_SCALE);
             clipL[k] = lmL[k] <= LM386_CLIP_LOW || lmL[k] >= LM386_CLIP_HIGH;
-            clipR[k] = lmR[k] <= LM386_CLIP_LOW || lmR[k] >= LM386_CLIP_HIGH;
-            if(clipL[k] || clipR[k]) clipped = true;
-
+            if(clipL[k]) clipped = true;
             pwmL[k] = inverter2Left.Process(rcLeft.Process(inverterLeft.Process(lmL[k])));
-            pwmR[k] = inverter2Right.Process(rcRight.Process(inverterRight.Process(lmR[k])));
-
             oversampleLeft.Push((pwmL[k] - PWM_BIAS) * OUTPUT_SCALE);
-            oversampleRight.Push((pwmR[k] - PWM_BIAS) * OUTPUT_SCALE);
+
+            if(ENABLE_STEREO)
+            {
+                const float xR = oversampleRight.Interpolate(dryRight, k);
+                lmR[k] = lm386Right.Process(xR * INPUT_SCALE);
+                clipR[k] = lmR[k] <= LM386_CLIP_LOW || lmR[k] >= LM386_CLIP_HIGH;
+                if(clipR[k]) clipped = true;
+                pwmR[k] = inverter2Right.Process(rcRight.Process(inverterRight.Process(lmR[k])));
+                oversampleRight.Push((pwmR[k] - PWM_BIAS) * OUTPUT_SCALE);
+            }
         }
         oversampleLeft.EndInput(dryLeft);
-        oversampleRight.EndInput(dryRight);
 
         // Anti-aliasing filter before returning to the hardware rate.
         float wetLeft = oversampleLeft.Downsample();
-        float wetRight = oversampleRight.Downsample();
 
         // Align dry and bypass with the FIR's group delay.
         const float alignedDryLeft = oversampleLeft.DelayDry(dryLeft);
-        const float alignedDryRight = oversampleRight.DelayDry(dryRight);
 
         // Remove residual DC
         wetLeft = DCBlock(
@@ -264,39 +269,45 @@ void AudioCallback(AudioHandle::InputBuffer in,
             dc_previous_output_left
         );
 
-        wetRight = DCBlock(
-            wetRight,
-            dc_previous_input_right,
-            dc_previous_output_right
-        );
-
-       // Diagnostic test point: PWM before VR2
+        // Diagnostic test point: PWM before VR2
         const float fullWetLeft = wetLeft;
-        const float fullWetRight = wetRight;
 
         // Apply PWM output level (VR2)
-        wetLeft  *= pwm_level;
-        wetRight *= pwm_level;
+        wetLeft *= pwm_level;
 
         // Virtual TL072 wet/dry mixer (VR3)
         float mixedLeft =
             alignedDryLeft * (1.0f - wet_dry_blend)
             + wetLeft * wet_dry_blend;
-
-        float mixedRight =
-            alignedDryRight * (1.0f - wet_dry_blend)
-            + wetRight * wet_dry_blend;
-
-        // Apply master volume (VR6)
-        mixedLeft  *= current_gain;
-        mixedRight *= current_gain;
+        mixedLeft *= current_gain;
 
         // Crossfade between bypass and effect
         out[0][i] = alignedDryLeft * (1.0f - effect_mix)
                     + mixedLeft * effect_mix;
 
-        out[1][i] = alignedDryRight * (1.0f - effect_mix)
-                    + mixedRight * effect_mix;
+        float fullWetRight = 0.0f;
+        float wetRight = 0.0f;
+        if(ENABLE_STEREO)
+        {
+            oversampleRight.EndInput(dryRight);
+            wetRight = oversampleRight.Downsample();
+            const float alignedDryRight = oversampleRight.DelayDry(dryRight);
+            wetRight = DCBlock(wetRight,
+                               dc_previous_input_right,
+                               dc_previous_output_right);
+            fullWetRight = wetRight;
+            wetRight *= pwm_level;
+            float mixedRight = alignedDryRight * (1.0f - wet_dry_blend)
+                               + wetRight * wet_dry_blend;
+            mixedRight *= current_gain;
+            out[1][i] = alignedDryRight * (1.0f - effect_mix)
+                        + mixedRight * effect_mix;
+        }
+        else
+        {
+            // Dual mono: one DSP path, identical signal on both outputs.
+            out[1][i] = out[0][i];
+        }
 
         // Observe every internal PWM sample. Repeating base-rate audio
         // meter values Factor times preserves their RMS and peak statistics.
@@ -304,11 +315,20 @@ void AudioCallback(AudioHandle::InputBuffer in,
         {
             for(unsigned k = 0; k < OVERSAMPLE_FACTOR; ++k)
             {
-                diagnostics.AddFrame(
-                    dryLeft, dryRight,
-                    lmL[k], lmR[k], clipL[k], clipR[k],
-                    pwmL[k], pwmR[k], fullWetLeft, fullWetRight,
-                    wetLeft, wetRight, out[0][i], out[1][i]);
+                if(ENABLE_STEREO)
+                {
+                    diagnostics.AddFrame(
+                        dryLeft, dryRight,
+                        lmL[k], lmR[k], clipL[k], clipR[k],
+                        pwmL[k], pwmR[k], fullWetLeft, fullWetRight,
+                        wetLeft, wetRight, out[0][i], out[1][i]);
+                }
+                else
+                {
+                    diagnostics.AddMonoFrame(
+                        dryLeft, lmL[k], clipL[k], pwmL[k],
+                        fullWetLeft, wetLeft, out[0][i]);
+                }
             }
         }
     }
@@ -443,7 +463,8 @@ void PrintDiagnostics(const DiagnosticFrame& d)
     float sampleRate = hw.seed.AudioSampleRate();
 
     hw.seed.PrintLine("-------------------------");
-    hw.seed.PrintLine("PWM FUZZ V0.9 DIAGNOSTICS");
+    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev2 DIAGNOSTICS");
+    hw.seed.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
 
     hw.seed.PrintLine(
         "Mode: %s",
@@ -480,11 +501,13 @@ void PrintDiagnostics(const DiagnosticFrame& d)
         d.channel[0], d.samples, sampleRate * OVERSAMPLE_FACTOR
     );
 
-    hw.seed.PrintLine("RIGHT CHANNEL");
-
-    PrintChannel(
-        d.channel[1], d.samples, sampleRate * OVERSAMPLE_FACTOR
-    );
+    if(ENABLE_STEREO)
+    {
+        hw.seed.PrintLine("RIGHT CHANNEL");
+        PrintChannel(
+            d.channel[1], d.samples, sampleRate * OVERSAMPLE_FACTOR
+        );
+    }
 
     hw.seed.PrintLine(
         "CPU average: " FLT_FMT3 "%%",
@@ -518,9 +541,12 @@ int main(void)
     // Initialize virtual RC networks
     const float internalSampleRate = sampleRate * OVERSAMPLE_FACTOR;
     rcLeft.Init(internalSampleRate);
-    rcRight.Init(internalSampleRate);
     oversampleLeft.Init(sampleRate, PWM_BIAS * OUTPUT_SCALE);
-    oversampleRight.Init(sampleRate, PWM_BIAS * OUTPUT_SCALE);
+    if(ENABLE_STEREO)
+    {
+        rcRight.Init(internalSampleRate);
+        oversampleRight.Init(sampleRate, PWM_BIAS * OUTPUT_SCALE);
+    }
 
     // Approximately 10ms smoothing
     smoothing = 1.0f / (sampleRate * 0.01f);
