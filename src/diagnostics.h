@@ -1,6 +1,6 @@
 
 /*
- * PWM Fuzz V0.9.1-dev2
+ * PWM Fuzz V0.9.1-dev7
  * Audio Signal Diagnostics
  */
 
@@ -58,20 +58,20 @@ struct ChannelStats
     unsigned pulseCount = 0;
     unsigned pulseSamples = 0;
 
-    void Add(float drySignal,
-             float lmVoltage,
-             bool lmClipped,
-             float pwmVoltage,
-             float fullWetSignal,
-             float wetSignal,
-             float outputSignal,
-             unsigned& lowRun)
+    // Audio test points are sampled once per hardware audio frame.
+    void AddAudio(float drySignal, float fullWetSignal,
+                  float wetSignal, float outputSignal)
     {
         dry.Add(drySignal);
         wetFull.Add(fullWetSignal);
         wet.Add(wetSignal);
         output.Add(outputSignal);
+    }
 
+    // Circuit test points are sampled at the full oversampled rate.
+    void AddInternal(float lmVoltage, bool lmClipped, float pwmVoltage,
+                     unsigned& lowRun)
+    {
         // LM386 voltage range
         if(lmVoltage < lmMin)
             lmMin = lmVoltage;
@@ -103,7 +103,8 @@ struct DiagnosticFrame
 {
     ChannelStats channel[2];
 
-    unsigned samples = 0;
+    unsigned audioSamples = 0;
+    unsigned internalSamples = 0;
 
     float pots[6] = {};
 
@@ -133,41 +134,42 @@ public:
         ready_.store(false);
     }
 
-    void AddFrame(float dryL, float dryR,
-                  float lmL, float lmR,
-                  bool clipL, bool clipR,
-                  float pwmL, float pwmR,
-                  float fullWetL, float fullWetR,
-                  float wetL, float wetR,
-                  float outL, float outR)
+    void AddAudioFrame(float dryL, float dryR,
+                       float fullWetL, float fullWetR,
+                       float wetL, float wetR, float outL, float outR)
     {
-        working_.channel[0].Add(
-            dryL, lmL, clipL, pwmL,
-            fullWetL, wetL, outL, lowRun_[0]
-        );
-
-        working_.channel[1].Add(
-            dryR, lmR, clipR, pwmR,
-            fullWetR, wetR, outR, lowRun_[1]
-        );
-
-        working_.samples++;
+        working_.channel[0].AddAudio(dryL, fullWetL, wetL, outL);
+        working_.channel[1].AddAudio(dryR, fullWetR, wetR, outR);
     }
 
-    // Mono mode: measure only the active DSP channel. Both modes advance
-    // the shared diagnostic window once per internal sample.
-    void AddMonoFrame(float dry, float lm, bool clip, float pwm,
-                      float fullWet, float wet, float output)
+    void AddMonoAudioFrame(float dry, float fullWet, float wet, float output)
     {
-        working_.channel[0].Add(
-            dry, lm, clip, pwm, fullWet, wet, output, lowRun_[0]
-        );
-        working_.samples++;
+        working_.channel[0].AddAudio(dry, fullWet, wet, output);
+    }
+
+    void AddInternalFrame(float lmL, float lmR, bool clipL, bool clipR,
+                          float pwmL, float pwmR)
+    {
+        working_.channel[0].AddInternal(lmL, clipL, pwmL, lowRun_[0]);
+        working_.channel[1].AddInternal(lmR, clipR, pwmR, lowRun_[1]);
+        ++working_.internalSamples;
+    }
+
+    void AddMonoInternalFrame(float lm, bool clip, float pwm)
+    {
+        working_.channel[0].AddInternal(lm, clip, pwm, lowRun_[0]);
+        ++working_.internalSamples;
+    }
+
+    // Advance once per completed audio block, also in CPU-only mode.
+    void AdvanceAudioFrames(unsigned count)
+    {
+        working_.audioSamples += count;
     }
 
     bool WindowComplete() const
     {
-        return working_.samples >= windowSamples_;
+        return working_.audioSamples >= windowSamples_;
     }
 
     void Publish(const float* pots,

@@ -1,6 +1,6 @@
 
 /*
-* PWM Fuzz V0.9.1-dev6
+* PWM Fuzz V0.9.1-dev7
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
@@ -24,7 +24,8 @@
  * - Optional USB serial diagnostics
  * - Audio peak and RMS measurements
  * - PWM pulse width and duty cycle measurements
- * - Audio processing load measurements
+ * - Independent CPU load monitoring
+ * - Split hardware-rate audio and oversampled circuit diagnostics
  * - Configurable oversampling, FIR decimation and dry delay
  * - Hold both footswitches for two seconds to enter STM32 DFU mode
  * - Configurable startup mute and fade-in for both audio outputs
@@ -48,6 +49,8 @@ Hardware hw;
 
 // Enable or disable diagnostic mode
 constexpr bool ENABLE_DIAGNOSTICS = true;
+constexpr bool ENABLE_CPU_MONITOR = true;
+constexpr bool ENABLE_REPORTING = ENABLE_DIAGNOSTICS || ENABLE_CPU_MONITOR;
 // false: input 1 to both outputs; true: independent stereo channels.
 constexpr bool ENABLE_STEREO = false;
 constexpr unsigned OVERSAMPLE_FACTOR = 8;
@@ -156,10 +159,8 @@ void AudioCallback(AudioHandle::InputBuffer in,
                    AudioHandle::OutputBuffer out,
                    size_t size)
 {
-    if(ENABLE_DIAGNOSTICS)
-    {
-    cpuMeter.OnBlockStart();
-    }
+    if(ENABLE_CPU_MONITOR)
+        cpuMeter.OnBlockStart();
     hw.UpdateAllControls();
 
     // Controls are already debounced by UpdateAllControls().
@@ -336,26 +337,25 @@ void AudioCallback(AudioHandle::InputBuffer in,
             out[1][i] *= startupGain;
         }
 
-        // Observe every internal PWM sample. Repeating base-rate audio
-        // meter values Factor times preserves their RMS and peak statistics.
+        // Audio meters run at the hardware rate; circuit measurements
+        // retain every internal sample for pulse timing and clipping.
         if(ENABLE_DIAGNOSTICS)
         {
+            if(ENABLE_STEREO)
+                diagnostics.AddAudioFrame(dryLeft, dryRight,
+                    fullWetLeft, fullWetRight, wetLeft, wetRight,
+                    out[0][i], out[1][i]);
+            else
+                diagnostics.AddMonoAudioFrame(dryLeft, fullWetLeft,
+                    wetLeft, out[0][i]);
+
             for(unsigned k = 0; k < OVERSAMPLE_FACTOR; ++k)
             {
                 if(ENABLE_STEREO)
-                {
-                    diagnostics.AddFrame(
-                        dryLeft, dryRight,
-                        lmL[k], lmR[k], clipL[k], clipR[k],
-                        pwmL[k], pwmR[k], fullWetLeft, fullWetRight,
-                        wetLeft, wetRight, out[0][i], out[1][i]);
-                }
+                    diagnostics.AddInternalFrame(lmL[k], lmR[k],
+                        clipL[k], clipR[k], pwmL[k], pwmR[k]);
                 else
-                {
-                    diagnostics.AddMonoFrame(
-                        dryLeft, lmL[k], clipL[k], pwmL[k],
-                        fullWetLeft, wetLeft, out[0][i]);
-                }
+                    diagnostics.AddMonoInternalFrame(lmL[k], clipL[k], pwmL[k]);
             }
         }
     }
@@ -389,28 +389,27 @@ void AudioCallback(AudioHandle::InputBuffer in,
     );
 
     hw.led2.Update();
-    // Complete diagnostic measurements
-    if(ENABLE_DIAGNOSTICS)
-    {
-    cpuMeter.OnBlockEnd();
+    // Keep the callback timing boundary consistent with dev6.
+    if(ENABLE_CPU_MONITOR)
+        cpuMeter.OnBlockEnd();
 
-    if(diagnostics.WindowComplete())
+    if(ENABLE_REPORTING)
     {
-        float pots[6];
-
-        for(unsigned p = 0; p < 6; p++)
+        diagnostics.AdvanceAudioFrames(static_cast<unsigned>(size));
+        if(diagnostics.WindowComplete())
         {
-            pots[p] = hw.pot[p].Value();
+            float pots[6] = {};
+            if(ENABLE_DIAGNOSTICS)
+            {
+                for(unsigned p = 0; p < 6; p++)
+                    pots[p] = hw.pot[p].Value();
+            }
+            diagnostics.Publish(pots,
+                ENABLE_CPU_MONITOR ? cpuMeter.GetAvgCpuLoad() : 0.0f,
+                ENABLE_CPU_MONITOR ? cpuMeter.GetMaxCpuLoad() : 0.0f,
+                bypass);
         }
-
-        diagnostics.Publish(
-            pots,
-            cpuMeter.GetAvgCpuLoad(),
-            cpuMeter.GetMaxCpuLoad(),
-            bypass
-        );
     }
-}
 }
 
 
@@ -430,18 +429,19 @@ void PrintMeter(const char* name,
 
 // Print measurements for one channel
 void PrintChannel(const ChannelStats& c,
-                  unsigned samples,
+                  unsigned audioSamples,
+                  unsigned internalSamples,
                   float sampleRate)
 {
-    PrintMeter("DRY", c.dry, samples);
-    PrintMeter("WET FULL", c.wetFull, samples);
-    PrintMeter("WET VR2", c.wet, samples);
-    PrintMeter("OUTPUT", c.output, samples);
+    PrintMeter("DRY", c.dry, audioSamples);
+    PrintMeter("WET FULL", c.wetFull, audioSamples);
+    PrintMeter("WET VR2", c.wet, audioSamples);
+    PrintMeter("OUTPUT", c.output, audioSamples);
 
     hw.seed.PrintLine(
         "Input DC offset: %ld ppm",
         static_cast<long>(
-            c.dry.Mean(samples) * 1000000.0f
+            c.dry.Mean(audioSamples) * 1000000.0f
         )
     );
 
@@ -452,7 +452,7 @@ void PrintChannel(const ChannelStats& c,
     );
 
     float clipPercent =
-        100.0f * c.clipCount / samples;
+        internalSamples ? 100.0f * c.clipCount / internalSamples : 0.0f;
 
     hw.seed.PrintLine(
         "LM386 clipping: " FLT_FMT3 "%%",
@@ -460,7 +460,7 @@ void PrintChannel(const ChannelStats& c,
     );
 
     float dutyCycle =
-        100.0f * c.pwmLowSamples / samples;
+        internalSamples ? 100.0f * c.pwmLowSamples / internalSamples : 0.0f;
 
     float pulseWidth = 0.0f;
 
@@ -484,13 +484,26 @@ void PrintChannel(const ChannelStats& c,
 }
 
 
+void PrintCpu(const DiagnosticFrame& d)
+{
+    hw.seed.PrintLine(
+        "CPU average: " FLT_FMT3 "%%",
+        FLT_VAR3(d.cpuAverage * 100.0f)
+    );
+
+    hw.seed.PrintLine(
+        "CPU maximum: " FLT_FMT3 "%%",
+        FLT_VAR3(d.cpuMaximum * 100.0f)
+    );
+}
+
 // Print a complete diagnostic report
 void PrintDiagnostics(const DiagnosticFrame& d)
 {
     float sampleRate = hw.seed.AudioSampleRate();
 
     hw.seed.PrintLine("-------------------------");
-    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev6 DIAGNOSTICS");
+    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev7 DIAGNOSTICS");
     hw.seed.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
 
     hw.seed.PrintLine(
@@ -525,26 +538,32 @@ void PrintDiagnostics(const DiagnosticFrame& d)
     hw.seed.PrintLine("LEFT CHANNEL");
 
     PrintChannel(
-        d.channel[0], d.samples, sampleRate * OVERSAMPLE_FACTOR
+        d.channel[0], d.audioSamples, d.internalSamples, sampleRate * OVERSAMPLE_FACTOR
     );
 
     if(ENABLE_STEREO)
     {
         hw.seed.PrintLine("RIGHT CHANNEL");
         PrintChannel(
-            d.channel[1], d.samples, sampleRate * OVERSAMPLE_FACTOR
+            d.channel[1], d.audioSamples, d.internalSamples, sampleRate * OVERSAMPLE_FACTOR
         );
     }
 
-    hw.seed.PrintLine(
-        "CPU average: " FLT_FMT3 "%%",
-        FLT_VAR3(d.cpuAverage * 100.0f)
-    );
+    if(ENABLE_CPU_MONITOR)
+        PrintCpu(d);
+}
 
-    hw.seed.PrintLine(
-        "CPU maximum: " FLT_FMT3 "%%",
-        FLT_VAR3(d.cpuMaximum * 100.0f)
-    );
+// Minimal report for benchmarking without signal diagnostics.
+void PrintCpuOnly(const DiagnosticFrame& d)
+{
+    hw.seed.PrintLine("-------------------------");
+    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev7 CPU ONLY");
+    hw.seed.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
+    hw.seed.PrintLine("Mode: %s", d.bypassed ? "BYPASS" : "EFFECT");
+    hw.seed.PrintLine("Oversampling: %dx, internal rate: %ld Hz",
+        static_cast<int>(OVERSAMPLE_FACTOR),
+        static_cast<long>(hw.seed.AudioSampleRate() * OVERSAMPLE_FACTOR));
+    PrintCpu(d);
 }
 
 
@@ -589,19 +608,16 @@ int main(void)
         / sampleRate
     );
 
-    // Initialize diagnostic mode
-    if(ENABLE_DIAGNOSTICS)
-    {
-    diagnostics.Init(internalSampleRate);
+    // Reporting window is measured at the hardware audio rate.
+    if(ENABLE_REPORTING)
+        diagnostics.Init(sampleRate);
 
-    cpuMeter.Init(
-        sampleRate,
-        hw.seed.AudioBlockSize()
-    );
+    if(ENABLE_CPU_MONITOR)
+        cpuMeter.Init(sampleRate, hw.seed.AudioBlockSize());
 
-    // Initialize USB logging without waiting for a connection
+    // Initialize USB logging without waiting for a connection.
+    if(ENABLE_REPORTING)
         hw.seed.StartLog(false);
-    }
     // Initialize the envelope before the first audio callback.
     if(ENABLE_STARTUP_MUTE)
         startupMute.Init(sampleRate, STARTUP_MUTE_SECONDS, STARTUP_FADE_SECONDS);
@@ -619,13 +635,16 @@ int main(void)
     hw.seed.SetLed((now & 1023) < 511);
 
     // USB serial reporting
-    if(ENABLE_DIAGNOSTICS)
+    if(ENABLE_REPORTING)
     {
         DiagnosticFrame report;
 
         if(diagnostics.Read(report))
         {
-            PrintDiagnostics(report);
+            if(ENABLE_DIAGNOSTICS)
+                PrintDiagnostics(report);
+            else
+                PrintCpuOnly(report);
         }
     }
 
