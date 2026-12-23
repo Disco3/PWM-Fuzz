@@ -1,6 +1,6 @@
 
 /*
-* PWM Fuzz V0.9.1-dev9
+* PWM Fuzz V0.9.1-dev10
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
@@ -41,6 +41,7 @@
 #include "diagnostics.h"
 #include "oversampling.h"
 #include "util/CpuLoadMeter.h"
+#include "usb_logger.h"
 
 using namespace daisy;
 using namespace daisy::pedal_devkit;
@@ -49,7 +50,7 @@ Hardware hw;
 
 // Enable or disable diagnostic mode
 constexpr bool ENABLE_DIAGNOSTICS = false;
-constexpr bool ENABLE_CPU_MONITOR = false;
+constexpr bool ENABLE_CPU_MONITOR = true;
 constexpr bool ENABLE_REPORTING = ENABLE_DIAGNOSTICS || ENABLE_CPU_MONITOR;
 // false: input 1 to both outputs; true: independent stereo channels.
 constexpr bool ENABLE_STEREO = false;
@@ -60,6 +61,7 @@ Oversampler<OVERSAMPLE_FACTOR> oversampleRight;
 // Diagnostic components
 Diagnostics diagnostics;
 CpuLoadMeter cpuMeter;
+UsbLogger usbLogger;
 
 // Virtual LM386 amplifiers
 LM386 lm386Left;
@@ -418,7 +420,7 @@ void PrintMeter(const char* name,
                 const SignalMeter& meter,
                 unsigned samples)
 {
-    hw.seed.PrintLine(
+    usbLogger.PrintLine(
         "%s: Peak=%ld RMS=%ld",
         name,
         static_cast<long>(meter.peak * 1000000.0f),
@@ -438,14 +440,14 @@ void PrintChannel(const ChannelStats& c,
     PrintMeter("WET VR2", c.wet, audioSamples);
     PrintMeter("OUTPUT", c.output, audioSamples);
 
-    hw.seed.PrintLine(
+    usbLogger.PrintLine(
         "Input DC offset: %ld ppm",
         static_cast<long>(
             c.dry.Mean(audioSamples) * 1000000.0f
         )
     );
 
-    hw.seed.PrintLine(
+    usbLogger.PrintLine(
         "LM386: Min=%ld mV Max=%ld mV",
         static_cast<long>(c.lmMin * 1000.0f),
         static_cast<long>(c.lmMax * 1000.0f)
@@ -454,7 +456,7 @@ void PrintChannel(const ChannelStats& c,
     float clipPercent =
         internalSamples ? 100.0f * c.clipCount / internalSamples : 0.0f;
 
-    hw.seed.PrintLine(
+    usbLogger.PrintLine(
         "LM386 clipping: " FLT_FMT3 "%%",
         FLT_VAR3(clipPercent)
     );
@@ -471,12 +473,12 @@ void PrintChannel(const ChannelStats& c,
             / (sampleRate * c.pulseCount);
     }
 
-    hw.seed.PrintLine(
+    usbLogger.PrintLine(
         "PWM low duty: " FLT_FMT3 "%%",
         FLT_VAR3(dutyCycle)
     );
 
-    hw.seed.PrintLine(
+    usbLogger.PrintLine(
         "PWM pulse: %ld us, Count: %lu",
         static_cast<long>(pulseWidth),
         static_cast<unsigned long>(c.pulseCount)
@@ -486,12 +488,12 @@ void PrintChannel(const ChannelStats& c,
 
 void PrintCpu(const DiagnosticFrame& d)
 {
-    hw.seed.PrintLine(
+    usbLogger.PrintLine(
         "CPU average: " FLT_FMT3 "%%",
         FLT_VAR3(d.cpuAverage * 100.0f)
     );
 
-    hw.seed.PrintLine(
+    usbLogger.PrintLine(
         "CPU maximum: " FLT_FMT3 "%%",
         FLT_VAR3(d.cpuMaximum * 100.0f)
     );
@@ -502,40 +504,40 @@ void PrintDiagnostics(const DiagnosticFrame& d)
 {
     float sampleRate = hw.seed.AudioSampleRate();
 
-    hw.seed.PrintLine("-------------------------");
-    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev9 DIAGNOSTICS");
-    hw.seed.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
+    usbLogger.PrintLine("-------------------------");
+    usbLogger.PrintLine("PWM FUZZ V0.9.1-dev10 DIAGNOSTICS");
+    usbLogger.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
 
-    hw.seed.PrintLine(
+    usbLogger.PrintLine(
         "Mode: %s",
         d.bypassed ? "BYPASS" : "EFFECT"
     );
 
-    hw.seed.PrintLine(
+    usbLogger.PrintLine(
         "Sample rate: %ld Hz",
         static_cast<long>(sampleRate)
     );
 
-    hw.seed.PrintLine("Oversampling: %dx, internal rate: %ld Hz",
+    usbLogger.PrintLine("Oversampling: %dx, internal rate: %ld Hz",
         static_cast<int>(OVERSAMPLE_FACTOR),
         static_cast<long>(sampleRate * OVERSAMPLE_FACTOR));
 
     // Potentiometer positions: 0 to 1000
-    hw.seed.PrintLine(
+    usbLogger.PrintLine(
         "VR1=%d VR2=%d VR3=%d",
         static_cast<int>(d.pots[0] * 1000),
         static_cast<int>(d.pots[1] * 1000),
         static_cast<int>(d.pots[2] * 1000)
     );
 
-    hw.seed.PrintLine(
+    usbLogger.PrintLine(
         "VR4=%d VR5=%d VR6=%d",
         static_cast<int>(d.pots[3] * 1000),
         static_cast<int>(d.pots[4] * 1000),
         static_cast<int>(d.pots[5] * 1000)
     );
 
-    hw.seed.PrintLine("LEFT CHANNEL");
+    usbLogger.PrintLine("LEFT CHANNEL");
 
     PrintChannel(
         d.channel[0], d.audioSamples, d.internalSamples, sampleRate * OVERSAMPLE_FACTOR
@@ -543,7 +545,7 @@ void PrintDiagnostics(const DiagnosticFrame& d)
 
     if(ENABLE_STEREO)
     {
-        hw.seed.PrintLine("RIGHT CHANNEL");
+        usbLogger.PrintLine("RIGHT CHANNEL");
         PrintChannel(
             d.channel[1], d.audioSamples, d.internalSamples, sampleRate * OVERSAMPLE_FACTOR
         );
@@ -556,11 +558,11 @@ void PrintDiagnostics(const DiagnosticFrame& d)
 // Minimal report for benchmarking without signal diagnostics.
 void PrintCpuOnly(const DiagnosticFrame& d)
 {
-    hw.seed.PrintLine("-------------------------");
-    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev9 CPU ONLY");
-    hw.seed.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
-    hw.seed.PrintLine("Mode: %s", d.bypassed ? "BYPASS" : "EFFECT");
-    hw.seed.PrintLine("Oversampling: %dx, internal rate: %ld Hz",
+    usbLogger.PrintLine("-------------------------");
+    usbLogger.PrintLine("PWM FUZZ V0.9.1-dev10 CPU ONLY");
+    usbLogger.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
+    usbLogger.PrintLine("Mode: %s", d.bypassed ? "BYPASS" : "EFFECT");
+    usbLogger.PrintLine("Oversampling: %dx, internal rate: %ld Hz",
         static_cast<int>(OVERSAMPLE_FACTOR),
         static_cast<long>(hw.seed.AudioSampleRate() * OVERSAMPLE_FACTOR));
     PrintCpu(d);
@@ -615,9 +617,9 @@ int main(void)
     if(ENABLE_CPU_MONITOR)
         cpuMeter.Init(sampleRate, hw.seed.AudioBlockSize());
 
-    // Initialize USB logging without waiting for a connection.
+    // Initialize the raw USB CDC interface (no libDaisy synchronous logger).
     if(ENABLE_REPORTING)
-        hw.seed.StartLog(false);
+        usbLogger.Init();
     // Initialize the envelope before the first audio callback.
     if(ENABLE_STARTUP_MUTE)
         startupMute.Init(sampleRate, STARTUP_MUTE_SECONDS, STARTUP_FADE_SECONDS);
@@ -641,10 +643,12 @@ int main(void)
 
         if(diagnostics.Read(report))
         {
+            usbLogger.BeginReport();
             if(ENABLE_DIAGNOSTICS)
                 PrintDiagnostics(report);
             else
                 PrintCpuOnly(report);
+            usbLogger.SendReport();
         }
     }
 

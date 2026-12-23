@@ -28,3 +28,6 @@ USE_FATFS = 1
 SYSTEM_FILES_DIR = $(LIBDAISY_DIR)/core
 
 include $(SYSTEM_FILES_DIR)/Makefile
+
+# USB CDC driver access for non-blocking logger
+C_INCLUDES += -I$(LIBDAISY_DIR)/Middlewares/Patched/ST/STM32_USB_Device_Library/Class/CDC/Inc
