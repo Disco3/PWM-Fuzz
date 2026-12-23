@@ -1,6 +1,6 @@
 
 /*
-* PWM Fuzz V0.9.1-dev5
+* PWM Fuzz V0.9.1-dev6
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
@@ -27,6 +27,7 @@
  * - Audio processing load measurements
  * - Configurable oversampling, FIR decimation and dry delay
  * - Hold both footswitches for two seconds to enter STM32 DFU mode
+ * - Configurable startup mute and fade-in for both audio outputs
  */
 
 #include "pedal_devkit.h"
@@ -35,6 +36,7 @@
 #include "rc_network.h"
 #include <cmath>
 #include "dfu_bootloader.h"
+#include "startup_mute.h"
 #include "diagnostics.h"
 #include "oversampling.h"
 #include "util/CpuLoadMeter.h"
@@ -77,6 +79,12 @@ bool bypass = true;
 
 // Reusable dual-footswitch DFU controller
 DfuBootloader dfuBootloader;
+
+// Startup output envelope (independent of diagnostics and bypass).
+constexpr bool ENABLE_STARTUP_MUTE = true;
+constexpr float STARTUP_MUTE_SECONDS = 2.0f;
+constexpr float STARTUP_FADE_SECONDS = 0.25f;
+StartupMute startupMute;
 
 // Smoothed control values
 float current_gain = 1.0f;
@@ -319,6 +327,15 @@ void AudioCallback(AudioHandle::InputBuffer in,
             out[1][i] = out[0][i];
         }
 
+        // Mute/fade the final output only. Keep the DSP, controls and DFU active.
+        // Apply one shared envelope sample to both output channels.
+        if(ENABLE_STARTUP_MUTE && !startupMute.Finished())
+        {
+            const float startupGain = startupMute.NextGain();
+            out[0][i] *= startupGain;
+            out[1][i] *= startupGain;
+        }
+
         // Observe every internal PWM sample. Repeating base-rate audio
         // meter values Factor times preserves their RMS and peak statistics.
         if(ENABLE_DIAGNOSTICS)
@@ -473,7 +490,7 @@ void PrintDiagnostics(const DiagnosticFrame& d)
     float sampleRate = hw.seed.AudioSampleRate();
 
     hw.seed.PrintLine("-------------------------");
-    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev5 DIAGNOSTICS");
+    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev6 DIAGNOSTICS");
     hw.seed.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
 
     hw.seed.PrintLine(
@@ -585,6 +602,10 @@ int main(void)
     // Initialize USB logging without waiting for a connection
         hw.seed.StartLog(false);
     }
+    // Initialize the envelope before the first audio callback.
+    if(ENABLE_STARTUP_MUTE)
+        startupMute.Init(sampleRate, STARTUP_MUTE_SECONDS, STARTUP_FADE_SECONDS);
+
     // Start audio processing
     hw.seed.StartAudio(AudioCallback);
 
