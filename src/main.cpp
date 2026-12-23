@@ -46,7 +46,7 @@ Hardware hw;
 constexpr bool ENABLE_DIAGNOSTICS = true;
 // false: input 1 to both outputs; true: independent stereo channels.
 constexpr bool ENABLE_STEREO = false;
-constexpr unsigned OVERSAMPLE_FACTOR = 4;
+constexpr unsigned OVERSAMPLE_FACTOR = 8;
 Oversampler<OVERSAMPLE_FACTOR> oversampleLeft;
 Oversampler<OVERSAMPLE_FACTOR> oversampleRight;
 
