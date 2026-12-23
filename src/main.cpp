@@ -1,6 +1,6 @@
 
 /*
-* PWM Fuzz V0.9.1-dev2
+* PWM Fuzz V0.9.1-dev4
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
@@ -26,6 +26,7 @@
  * - PWM pulse width and duty cycle measurements
  * - Audio processing load measurements
  * - Configurable oversampling, FIR decimation and dry delay
+ * - Hold both footswitches for two seconds to enter STM32 DFU mode
  */
 
 #include "pedal_devkit.h"
@@ -33,6 +34,8 @@
 #include "cd40106.h"
 #include "rc_network.h"
 #include <cmath>
+#include <atomic>
+#include <cstdint>
 #include "diagnostics.h"
 #include "oversampling.h"
 #include "util/CpuLoadMeter.h"
@@ -72,6 +75,80 @@ CD40106 inverter2Right;
 
 // Pedal state
 bool bypass = true;
+
+// Footswitch DFU gesture: detect in the audio callback, act in main().
+constexpr uint32_t DFU_HOLD_MS = 2000;
+constexpr uint32_t DFU_ARM_MS = 50;
+constexpr uint32_t DFU_FLASH_MS = 150;
+std::atomic<bool> dfu_requested{false};
+
+void CheckDfuGesture(bool first, bool second, uint32_t now)
+{
+    static bool armed = false;
+    static bool releasing = false;
+    static uint32_t released_since = 0;
+    static bool holding = false;
+    static uint32_t held_since = 0;
+
+    // Require both switches released after startup before arming.
+    if(!armed)
+    {
+        if(first || second)
+            releasing = false;
+        else if(!releasing)
+        {
+            releasing = true;
+            released_since = now;
+        }
+        else if(now - released_since >= DFU_ARM_MS)
+            armed = true;
+        return;
+    }
+
+    if(!(first && second))
+    {
+        holding = false;
+        return;
+    }
+    if(!holding)
+    {
+        holding = true;
+        held_since = now;
+    }
+    else if(now - held_since >= DFU_HOLD_MS)
+        dfu_requested.store(true, std::memory_order_release);
+}
+
+// Main-loop only: stop audio before taking over the pedal LEDs.
+void EnterDfuMode()
+{
+    hw.seed.StopAudio();
+    hw.seed.SetLed(false);
+
+    // Alternate LED1 and blue LED2, three flashes each.
+    for(unsigned i = 0; i < 6; ++i)
+    {
+        const bool first = (i % 2 == 0);
+        hw.led1.Set(first ? 1.0f : 0.0f);
+        hw.led2.Set(0.0f, 0.0f, first ? 0.0f : 1.0f);
+        const uint32_t start = System::GetNow();
+        do
+        {
+            hw.led1.Update();
+            hw.led2.Update();
+            System::Delay(1);
+        } while(System::GetNow() - start < DFU_FLASH_MS);
+    }
+    hw.led1.Set(0.0f);
+    hw.led2.Set(0.0f, 0.0f, 0.0f);
+    hw.led1.Update();
+    hw.led2.Update();
+    System::ResetToBootloader(System::BootloaderMode::STM);
+
+    // Should never return; avoid resuming with stopped audio if it does.
+    while(true)
+        System::Delay(10);
+}
 
 // Smoothed control values
 float current_gain = 1.0f;
@@ -149,8 +226,13 @@ void AudioCallback(AudioHandle::InputBuffer in,
     }
     hw.UpdateAllControls();
 
-    // Toggle bypass
-    if(hw.fsw_1.RisingEdge())
+    // Controls are already debounced by UpdateAllControls().
+    const bool fsw1 = hw.fsw_1.Pressed();
+    const bool fsw2 = hw.fsw_2.Pressed();
+    CheckDfuGesture(fsw1, fsw2, System::GetNow());
+
+    // Preserve press-to-toggle bypass; suppress it if FSW2 is already held.
+    if(hw.fsw_1.RisingEdge() && !fsw2)
     {
         bypass = !bypass;
     }
@@ -463,7 +545,7 @@ void PrintDiagnostics(const DiagnosticFrame& d)
     float sampleRate = hw.seed.AudioSampleRate();
 
     hw.seed.PrintLine("-------------------------");
-    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev2 DIAGNOSTICS");
+    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev4 DIAGNOSTICS");
     hw.seed.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
 
     hw.seed.PrintLine(
@@ -580,6 +662,9 @@ int main(void)
 
     while(true)
 {
+    if(dfu_requested.load(std::memory_order_acquire))
+        EnterDfuMode();
+
     auto now = System::GetNow();
 
     // Heartbeat LED
