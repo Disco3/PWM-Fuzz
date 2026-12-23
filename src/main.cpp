@@ -546,8 +546,8 @@ int main(void)
         hw.seed.AudioBlockSize()
     );
 
-    // Wait for the USB serial connection
-    hw.seed.StartLog(true);
+    // Initialize USB logging without waiting for a connection
+        hw.seed.StartLog(false);
     }
     // Start audio processing
     hw.seed.StartAudio(AudioCallback);
