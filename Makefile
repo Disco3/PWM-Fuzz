@@ -6,7 +6,7 @@ TARGET = PWM-Fuzz
 # use DEBUG = 1 and OPT = -Og for debugging
 # or DEBUG = 0 and OPT = -O3 for performance
 DEBUG = 1
-OPT = -Og
+OPT = -O2
 
 #(optional) use the bootloader
 # APP_TYPE=BOOT_SRAM

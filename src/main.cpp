@@ -1,6 +1,6 @@
 
 /*
-* PWM Fuzz V0.9.1-dev7
+* PWM Fuzz V0.9.1-dev8
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
@@ -48,7 +48,7 @@ using namespace daisy::pedal_devkit;
 Hardware hw;
 
 // Enable or disable diagnostic mode
-constexpr bool ENABLE_DIAGNOSTICS = true;
+constexpr bool ENABLE_DIAGNOSTICS = false;
 constexpr bool ENABLE_CPU_MONITOR = true;
 constexpr bool ENABLE_REPORTING = ENABLE_DIAGNOSTICS || ENABLE_CPU_MONITOR;
 // false: input 1 to both outputs; true: independent stereo channels.
@@ -503,7 +503,7 @@ void PrintDiagnostics(const DiagnosticFrame& d)
     float sampleRate = hw.seed.AudioSampleRate();
 
     hw.seed.PrintLine("-------------------------");
-    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev7 DIAGNOSTICS");
+    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev8 DIAGNOSTICS");
     hw.seed.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
 
     hw.seed.PrintLine(
@@ -557,7 +557,7 @@ void PrintDiagnostics(const DiagnosticFrame& d)
 void PrintCpuOnly(const DiagnosticFrame& d)
 {
     hw.seed.PrintLine("-------------------------");
-    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev7 CPU ONLY");
+    hw.seed.PrintLine("PWM FUZZ V0.9.1-dev8 CPU ONLY");
     hw.seed.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
     hw.seed.PrintLine("Mode: %s", d.bypassed ? "BYPASS" : "EFFECT");
     hw.seed.PrintLine("Oversampling: %dx, internal rate: %ld Hz",
