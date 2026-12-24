@@ -1,6 +1,6 @@
 
 /*
-* PWM Fuzz V0.9.1-dev10
+* PWM Fuzz V0.9.1
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
@@ -50,7 +50,7 @@ Hardware hw;
 
 // Enable or disable diagnostic mode
 constexpr bool ENABLE_DIAGNOSTICS = false;
-constexpr bool ENABLE_CPU_MONITOR = true;
+constexpr bool ENABLE_CPU_MONITOR = false;
 constexpr bool ENABLE_REPORTING = ENABLE_DIAGNOSTICS || ENABLE_CPU_MONITOR;
 // false: input 1 to both outputs; true: independent stereo channels.
 constexpr bool ENABLE_STEREO = false;
@@ -505,7 +505,7 @@ void PrintDiagnostics(const DiagnosticFrame& d)
     float sampleRate = hw.seed.AudioSampleRate();
 
     usbLogger.PrintLine("-------------------------");
-    usbLogger.PrintLine("PWM FUZZ V0.9.1-dev10 DIAGNOSTICS");
+    usbLogger.PrintLine("PWM FUZZ V0.9.1 DIAGNOSTICS");
     usbLogger.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
 
     usbLogger.PrintLine(
@@ -559,7 +559,7 @@ void PrintDiagnostics(const DiagnosticFrame& d)
 void PrintCpuOnly(const DiagnosticFrame& d)
 {
     usbLogger.PrintLine("-------------------------");
-    usbLogger.PrintLine("PWM FUZZ V0.9.1-dev10 CPU ONLY");
+    usbLogger.PrintLine("PWM FUZZ V0.9.1 CPU ONLY");
     usbLogger.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
     usbLogger.PrintLine("Mode: %s", d.bypassed ? "BYPASS" : "EFFECT");
     usbLogger.PrintLine("Oversampling: %dx, internal rate: %ld Hz",
