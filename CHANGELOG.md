@@ -2,7 +2,7 @@
 
 Development history reconstructed from repository commits and hardware validation records. Firmware version identifiers are retained as originally used.
 
-## V1.0.0 — Release preparation
+## V1.0.0 — 2026-12-27
 
 - First fully validated production firmware.
 - 8× oversampling at 384 kHz.

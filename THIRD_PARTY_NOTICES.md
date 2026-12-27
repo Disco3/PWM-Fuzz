@@ -35,7 +35,13 @@ Source manifest from the official [Arm GNU Toolchain 15.3.rel2 release](https://
 
 ## Build and archive provenance
 
-The previously supplied linker map was associated with the earlier V0.9.1-era build, not independently verified against the V1.0.0 production binary. It showed FatFs compiled but discarded, no DaisySP archive members retained, and no evidence of DaisySP-LGPL linkage. The final production map must be checked separately for its retained components; this notice inventory does not certify every linked source file or historical binary. Historical archives are not necessarily covered by the exact V1.0.0 build configuration. In particular, the historical V0.9.1 binary contains a V0.9.1-dev10 diagnostic header. V1.0.0 disables diagnostic reporting and CPU monitoring and is the verified 88,092-byte production build.
+The V1.0.0 production linker map has been reviewed.
+Its flash load addresses account for the complete
+88,092-byte production binary. The retained library
+components are covered by the collected notice
+inventory. FatFs was compiled but discarded, and
+no DaisySP archive members were retained.
+Historical binaries have not been individually audited.
 
 ## Distribution
 
