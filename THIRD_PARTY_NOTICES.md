@@ -1,29 +1,42 @@
-# Third-party provenance and license review
+# Third-party notices — PWM-Fuzz V1.0.0
 
-This file records known origins and dependencies for release preparation. It is **not yet a complete redistribution notice package**.
+## Scope
 
-## Circuit inspiration
+Original PWM-Fuzz contributions are licensed under MIT (see `LICENSE`). Third-party code retains its own licenses. The compiled firmware is a mixed-license distribution for the Daisy Seed3 Pedal Dev Kit (STM32); it is not licensed exclusively under MIT. The accompanying texts include notices for build dependencies as well as libraries identified in a development-build linker map. Inclusion of a notice does not establish that every component named in it is linked into the final binary.
 
-Tim Escobedo's analogue PWM fuzz circuit inspired the behavioural DSP model. The project does not claim an exact tonal reproduction or ownership of the original circuit or documentation.
+## Attribution and pinned dependencies
 
-## Daisy software and template
+- Tim Escobedo: inspiration from the original analogue PWM fuzz circuit. This project is an independent behavioural model, not a verified exact tonal reproduction.
+- [libDaisy](https://github.com/daisyaudio/libDaisy), commit `03fa8c517bb8e81d2f4a26245b28b822d0197afd`: Copyright (c) 2019 Electrosmith. MIT. Includes the Pedal Dev Kit hardware support; the retained template `src/main.cpp.original`, application initialization and Makefile derive from the upstream example. PWM-Fuzz modifies the template for this application. See `licenses/libDaisy-MIT.txt`.
+- [DaisySP](https://github.com/daisyaudio/DaisySP), commit `599511b740f8f3a9b8db72a0642aa45b8a23c3a3`: Copyright (c) 2020 Electrosmith, Corp.; includes notices for Plaits (2016 Emilie Gillet) and Soundpipe (2015 Paul Batchelor). MIT; see `licenses/DaisySP-MIT.txt`.
+- STM32 HAL: Copyright 2017 STMicroelectronics. BSD 3-Clause; see `licenses/STM32-HAL-BSD-3-Clause.txt`.
+- STM32 CMSIS Device: Copyright 2017 STMicroelectronics. Apache 2.0; see `licenses/STM32-CMSIS-Device-Apache-2.0.txt`.
+- CMSIS 5 and CMSIS-DSP: Apache 2.0; see the corresponding files in `licenses/`.
+- STM32 USB Host and USB Device middleware: copyright (c) 2015 STMicroelectronics, all rights reserved (as recorded in the inspected core/CDC source headers). USB Host references SLA0044 directly; the USB Device library refers to its root license, SLA0044 Rev5, February 2018. libDaisy's patched CDC file retains the ST copyright and refers to the component license. See `licenses/STM32-USB-Device-SLA0044.txt`. ST middleware is not relicensed under MIT; its use and execution are restricted to ST-manufactured or ST-authorized microcontrollers/processors under the applicable terms. The patched component's applicable terms and any additional file-level notices remain those of the respective copyright holders.
+- FatFs R0.12c, Copyright (C) 2017, ChaN: permissive terms; see `licenses/FatFs-R0.12c-notice.txt` (from the installed source header).
 
-- [libDaisy](https://github.com/daisyaudio/libDaisy), revision `03fa8c517bb8e81d2f4a26245b28b822d0197afd` (see dependencies.txt). Provides hardware support, USB and the Pedal Dev Kit template.
-- [DaisySP](https://github.com/daisyaudio/DaisySP), revision `599511b740f8f3a9b8db72a0642aa45b8a23c3a3`. Listed as a build dependency.
-- `src/main.cpp.original` is the retained upstream Pedal Dev Kit example; portions of project initialization and the Makefile originate from that template.
-- [Official Seed3 Pedal Dev Kit repository](https://github.com/daisyaudio/Seed3-DevKit-Pedal) describes its hardware design license separately from software licenses.
+## Compiler runtime
 
-The upstream libDaisy and DaisySP projects identify their main software licenses as MIT. Their original copyright and license notices must be preserved where applicable. This does not establish the licenses of every nested driver or middleware component.
+Built with Arm GNU Toolchain 15.3.rel2, GCC 15.3.1 (20260627). The inspected development linker map identifies libgcc, libstdc++_nano, libc_nano, libm, and libnosys (Newlib/Libgloss). The GCC Runtime Library Exception 3.1 provides additional permissions for covered runtime code under its specified conditions; it does not relicense independent third-party modules. Newlib and Libgloss contain multiple separately licensed contributions.
 
-## Firmware binaries
+The following are verbatim, complete component sections extracted from the release's official EULA.txt (one of two identical copies of each section). They include some notices for components not necessarily used in PWM-Fuzz:
 
-The repository retains firmware binaries under `firmware/`. Linked library code and startup/runtime components may carry additional terms. The current build configuration uses STM32 hardware support and USB device middleware and enables FatFs support. Actual linked components and their notices must be checked against the build and pinned library revisions.
+- `licenses/Arm-GNU-15.3.rel2-GCC-notices.txt`
+- `licenses/Arm-GNU-15.3.rel2-Newlib-Libgloss-notices.txt`
 
-## Before V1.0.0
+Source manifest from the official [Arm GNU Toolchain 15.3.rel2 release](https://gitlab.arm.com/tooling/gnu-toolchains-for-arm/-/tree/releases/15.3.rel2):
 
-- Confirm the license for original PWM-Fuzz contributions (MIT proposed).
-- Obtain exact upstream copyright and license texts from the pinned library checkouts, including the Pedal Dev Kit template and applicable nested dependencies.
-- Review the link map and historical binary provenance to identify notices and any redistribution obligations.
-- Include applicable notices with source and binary distributions. Do not replace third-party licenses with the project's proposed license.
+| Component | Source revision |
+| --- | --- |
+| GCC | `7909a9f85f30b69c6313feae1d4e5872d8f1cdf1` |
+| Newlib/Libgloss | `854594be786023d7e92c9352d8f54e64f9fb36eb` |
 
-The complete license/notice package has not yet been finalized. This document does not grant additional rights to third-party materials.
+[Official source snapshot](https://gitlab.arm.com/api/v4/projects/tooling%2Fgnu-toolchains-for-arm/packages/generic/gnu-toolchain/15.3.rel2/arm-gnu-toolchain-src-snapshot-15.3.rel2.tar.xz). Individual source files can carry additional terms; their original notices remain applicable.
+
+## Build and archive provenance
+
+The previously supplied linker map was associated with the earlier V0.9.1-era build, not independently verified against the V1.0.0 production binary. It showed FatFs compiled but discarded, no DaisySP archive members retained, and no evidence of DaisySP-LGPL linkage. The final production map must be checked separately for its retained components; this notice inventory does not certify every linked source file or historical binary. Historical archives are not necessarily covered by the exact V1.0.0 build configuration. In particular, the historical V0.9.1 binary contains a V0.9.1-dev10 diagnostic header. V1.0.0 disables diagnostic reporting and CPU monitoring and is the verified 88,092-byte production build.
+
+## Distribution
+
+Keep `LICENSE`, this notice document, and the applicable license texts with distributed firmware. Do not apply the project MIT license to third-party code. This inventory is based on the supplied upstream license files, source headers, release EULA, manifest and prior linker map; it is not an independent legal certification of redistribution compliance.
