@@ -155,3 +155,17 @@ The USB logger submits complete reports without an indefinite retry loop. Unavai
 See [CHANGELOG.md](CHANGELOG.md) for release history and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency and template provenance. The original analogue circuit inspiration is credited to Tim Escobedo. Daisy hardware and library names identify compatibility only.
 
 Project licensing and the complete third-party notice inventory are being finalized for V1.0.0. Public access to this repository is not a substitute for a license grant; third-party components retain their respective licenses.
+
+## License
+
+Original PWM-Fuzz contributions are licensed under the
+MIT License. See LICENSE.
+
+Third-party components retain their respective licenses.
+The compiled firmware incorporates third-party software
+and is not licensed exclusively under MIT.
+
+STM32 USB middleware is subject to STMicroelectronics
+SLA0044 and its applicable restrictions.
+
+See THIRD_PARTY_NOTICES.md and licenses/ for details.
