@@ -2,12 +2,26 @@
 
 Development history reconstructed from repository commits and hardware validation records. Firmware version identifiers are retained as originally used.
 
-## Unreleased — V1.0.0 preparation
+## V1.0.0 — Release preparation
 
-- Add operating instructions, control reference, recorded build configuration, diagnostic guidance and attribution.
-- Record successful production-configuration acceptance testing of V0.9.1.
-- No DSP or firmware configuration changes in this documentation update.
-- Pending: finalize licensing/third-party notices, update application version, build and verify the V1.0.0 binary, tag and publish the release.
+- First fully validated production firmware.
+- 8× oversampling at 384 kHz.
+- Mono input with dual-mono output.
+- Diagnostics and CPU monitoring disabled.
+- All hardware acceptance tests passed.
+- MIT license adopted for original project code.
+- Firmware size: 88,092 bytes.
+- SHA-256 checksum provided.
+- No changes to DSP algorithms from V0.9.1.
+
+### Historical binary correction
+
+The archived V0.9.1 binary was identified as a
+V0.9.1-dev10 diagnostic build.
+
+V1.0.0 is the verified production build, with
+diagnostic code removed by the compiler and linker,
+reducing binary size by 15,512 bytes (14.97%).
 
 ## V0.9.1 — 2026-12-24
 

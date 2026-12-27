@@ -2,7 +2,8 @@
 
 A guitar fuzz effect for the Daisy Seed3 Pedal Dev Kit, inspired by Tim Escobedo's analogue PWM fuzz circuit. The firmware models an LM386 amplifier, two CD40106 Schmitt-trigger inverters and an RC pulse-width network, with a controllable clean/fuzz mix.
 
-**Current stable firmware: V0.9.1.** V1.0.0 is in release preparation.
+**Current production firmware: V1.0.0.**
+Public release pending final third-party runtime notices.
 
 This independent project is not an official Daisy product. The circuit is a simplified behavioural model; it has not been directly tone-matched against the original analogue circuit.
 
@@ -119,7 +120,7 @@ With the Seed3 in DFU mode, run:
 make program-dfu
 ```
 
-For an archived binary, use the [Daisy Web Programmer](https://flash.daisy.audio/) and select the required file from [firmware/](firmware/). The current stable binary is [PWM-Fuzz-V0.9.1.bin](firmware/PWM-Fuzz-V0.9.1.bin). Development binaries are retained for historical testing and rollback.
+For an archived binary, use the [Daisy Web Programmer](https://flash.daisy.audio/) and select the required file from [firmware/](firmware/). The current stable binary is [PWM-Fuzz-V1.0.0.bin](firmware/PWM-Fuzz-V1.0.0.bin). Development binaries are retained for historical testing and rollback.
 
 ## Diagnostics
 
