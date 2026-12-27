@@ -1,6 +1,6 @@
 
 /*
-* PWM Fuzz V0.9.1
+* PWM Fuzz V1.0.0
  * Daisy Seed3 Pedal Dev Kit
  *
  * Features:
@@ -505,7 +505,7 @@ void PrintDiagnostics(const DiagnosticFrame& d)
     float sampleRate = hw.seed.AudioSampleRate();
 
     usbLogger.PrintLine("-------------------------");
-    usbLogger.PrintLine("PWM FUZZ V0.9.1 DIAGNOSTICS");
+    usbLogger.PrintLine("PWM FUZZ V1.0.0 DIAGNOSTICS");
     usbLogger.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
 
     usbLogger.PrintLine(
@@ -559,7 +559,7 @@ void PrintDiagnostics(const DiagnosticFrame& d)
 void PrintCpuOnly(const DiagnosticFrame& d)
 {
     usbLogger.PrintLine("-------------------------");
-    usbLogger.PrintLine("PWM FUZZ V0.9.1 CPU ONLY");
+    usbLogger.PrintLine("PWM FUZZ V1.0.0 CPU ONLY");
     usbLogger.PrintLine("Channels: %s", ENABLE_STEREO ? "STEREO" : "MONO (input 1 to both outputs)");
     usbLogger.PrintLine("Mode: %s", d.bypassed ? "BYPASS" : "EFFECT");
     usbLogger.PrintLine("Oversampling: %dx, internal rate: %ld Hz",
